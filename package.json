@@ -1,0 +1,31 @@
+{
+  "name": "send-to-kindle",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Send ebook files from Telegram to Kindle through Gmail.",
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "check:copy": "node scripts/check-copy.mjs",
+    "check": "npm run typecheck && npm run check:copy && npm test",
+    "dev": "wrangler dev",
+    "deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy",
+    "dry-run": "wrangler deploy --dry-run"
+  },
+  "cloudflare": {
+    "bindings": {
+      "GOOGLE_CLIENT_ID": {
+        "description": "Optional. You can also paste the Google OAuth client ID on the Worker setup page after deploy."
+      },
+      "GOOGLE_CLIENT_SECRET": {
+        "description": "Optional. You can also paste the Google OAuth client secret on the Worker setup page after deploy."
+      }
+    }
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4",
+    "wrangler": "^4.54.0"
+  }
+}
