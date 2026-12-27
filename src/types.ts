@@ -34,6 +34,9 @@ export type UserRecord = {
   cumulativeCount: number;
   remainingBaselineBytes: number | null;
   awaiting: Awaiting;
+  botToken: string | null;
+  botUsername: string | null;
+  botWebhookSecret: string | null;
 };
 
 export type IncomingFile = {
@@ -78,6 +81,7 @@ export type InstanceSettings = {
   googleClientSecret: string | null;
   encryptionKey: string;
   publicUrl: string | null;
+  setupSecret: string | null;
 };
 
 export type TelegramChat = {

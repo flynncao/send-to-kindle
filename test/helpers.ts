@@ -1,4 +1,4 @@
-import { handleTelegramUpdate, type AppDeps } from "../src/app.ts";
+import { handleTelegramUpdate, type AppDeps, type BotContext } from "../src/app.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import type { GmailClient } from "../src/gmail.ts";
 import type { TelegramClient } from "../src/telegram.ts";
@@ -43,8 +43,8 @@ export function createHarness(opts?: {
     },
     async setWebhook() {},
     async enableManagedBots() {},
-    async getManagedBotToken() {
-      return "managed-token";
+    async getManagedBotToken(_managerToken, botUserId) {
+      return `managed-${botUserId}`;
     },
   };
 
@@ -77,14 +77,24 @@ export function createHarness(opts?: {
       cumulativeCount: 0,
       remainingBaselineBytes: null,
       awaiting: "none",
+      botToken: "working-token",
+      botUsername: "send_to_kindle_bot",
+      botWebhookSecret: "user-secret",
     });
   }
 
+  const bot: BotContext = {
+    role: "working",
+    token: "working-token",
+    ownerUserId: 42,
+    botKey: "user:42",
+  };
+
   async function send(update: TelegramUpdate) {
-    await handleTelegramUpdate(deps, "working", update);
+    await handleTelegramUpdate(deps, bot, update);
   }
 
-  return { store, deps, telegramSent, emails, downloads, readyUser, send };
+  return { store, deps, telegramSent, emails, downloads, readyUser, send, bot };
 }
 
 export function startUpdate(updateId = 1): TelegramUpdate {

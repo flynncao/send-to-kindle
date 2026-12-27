@@ -1,3 +1,6 @@
-# Optional. The setup page can store these after deploy.
+# Optional. The Deploy to Cloudflare flow can collect these.
+# Leave blank to finish the remaining guided steps on the Worker setup page.
+TELEGRAM_BOT_TOKEN=
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
+SETUP_SECRET=

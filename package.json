@@ -15,11 +15,17 @@
   },
   "cloudflare": {
     "bindings": {
+      "TELEGRAM_BOT_TOKEN": {
+        "description": "Optional. BotFather token for the manager bot. If omitted, the setup page asks for it once."
+      },
       "GOOGLE_CLIENT_ID": {
-        "description": "Optional. You can also paste the Google OAuth client ID on the Worker setup page after deploy."
+        "description": "Optional. Google OAuth client ID. If omitted, the setup page asks for it after deploy."
       },
       "GOOGLE_CLIENT_SECRET": {
-        "description": "Optional. You can also paste the Google OAuth client secret on the Worker setup page after deploy."
+        "description": "Optional. Google OAuth client secret. If omitted, the setup page asks for it after deploy."
+      },
+      "SETUP_SECRET": {
+        "description": "Optional. Random string that protects setup writes. If omitted, the first setup page visit creates one."
       }
     }
   },

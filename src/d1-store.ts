@@ -1,7 +1,6 @@
 import { decryptSecret, encryptSecret, generateEncryptionKey } from "./crypto.ts";
 import type { Store } from "./store.ts";
 import type {
-  BotRole,
   InstanceSettings,
   QueueItem,
   SentRecord,
@@ -23,6 +22,9 @@ CREATE TABLE IF NOT EXISTS users (
   cumulative_count INTEGER NOT NULL DEFAULT 0,
   remaining_baseline_bytes INTEGER,
   awaiting TEXT NOT NULL DEFAULT 'none',
+  bot_token_enc TEXT,
+  bot_username TEXT,
+  bot_webhook_secret_enc TEXT,
   created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS sent_records (
@@ -70,11 +72,25 @@ type UserRow = {
   cumulative_count: number;
   remaining_baseline_bytes: number | null;
   awaiting: UserRecord["awaiting"];
+  bot_token_enc: string | null;
+  bot_username: string | null;
+  bot_webhook_secret_enc: string | null;
 };
 
 export async function ensureSchema(db: D1Database): Promise<void> {
   for (const statement of SCHEMA.split(";").map((part) => part.trim()).filter(Boolean)) {
     await db.prepare(statement).run();
+  }
+  for (const statement of [
+    "ALTER TABLE users ADD COLUMN bot_token_enc TEXT",
+    "ALTER TABLE users ADD COLUMN bot_username TEXT",
+    "ALTER TABLE users ADD COLUMN bot_webhook_secret_enc TEXT",
+  ]) {
+    try {
+      await db.prepare(statement).run();
+    } catch {
+      // Column already exists on databases created from the current schema.
+    }
   }
 }
 
@@ -134,6 +150,7 @@ export function createD1Store(db: D1Database): Store {
       googleClientSecret: await readSecret("google_client_secret"),
       encryptionKey: await encryptionKey(),
       publicUrl: await getSetting("public_url"),
+      setupSecret: await readSecret("setup_secret"),
     };
   }
 
@@ -156,6 +173,7 @@ export function createD1Store(db: D1Database): Store {
         await writeSecret("google_client_secret", patch.googleClientSecret);
       }
       if (patch.publicUrl !== undefined) await setSetting("public_url", patch.publicUrl);
+      if (patch.setupSecret !== undefined) await writeSecret("setup_secret", patch.setupSecret);
       return readSettings();
     },
 
@@ -177,6 +195,13 @@ export function createD1Store(db: D1Database): Store {
         cumulativeCount: row.cumulative_count,
         remainingBaselineBytes: row.remaining_baseline_bytes,
         awaiting: row.awaiting,
+        botToken: row.bot_token_enc
+          ? await decryptSecret(await encryptionKey(), row.bot_token_enc)
+          : null,
+        botUsername: row.bot_username,
+        botWebhookSecret: row.bot_webhook_secret_enc
+          ? await decryptSecret(await encryptionKey(), row.bot_webhook_secret_enc)
+          : null,
       };
     },
 
@@ -184,12 +209,19 @@ export function createD1Store(db: D1Database): Store {
       const enc = user.gmailRefreshToken
         ? await encryptSecret(await encryptionKey(), user.gmailRefreshToken)
         : null;
+      const botEnc = user.botToken
+        ? await encryptSecret(await encryptionKey(), user.botToken)
+        : null;
+      const botSecretEnc = user.botWebhookSecret
+        ? await encryptSecret(await encryptionKey(), user.botWebhookSecret)
+        : null;
       await db
         .prepare(
           `INSERT INTO users (
             telegram_user_id, chat_id, gmail_address, gmail_refresh_token_enc, kindle_address,
-            cumulative_bytes, cumulative_count, remaining_baseline_bytes, awaiting, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            cumulative_bytes, cumulative_count, remaining_baseline_bytes, awaiting,
+            bot_token_enc, bot_username, bot_webhook_secret_enc, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(telegram_user_id) DO UPDATE SET
             chat_id = excluded.chat_id,
             gmail_address = excluded.gmail_address,
@@ -198,7 +230,10 @@ export function createD1Store(db: D1Database): Store {
             cumulative_bytes = excluded.cumulative_bytes,
             cumulative_count = excluded.cumulative_count,
             remaining_baseline_bytes = excluded.remaining_baseline_bytes,
-            awaiting = excluded.awaiting`,
+            awaiting = excluded.awaiting,
+            bot_token_enc = excluded.bot_token_enc,
+            bot_username = excluded.bot_username,
+            bot_webhook_secret_enc = excluded.bot_webhook_secret_enc`,
         )
         .bind(
           user.telegramUserId,
@@ -210,17 +245,20 @@ export function createD1Store(db: D1Database): Store {
           user.cumulativeCount,
           user.remainingBaselineBytes,
           user.awaiting,
+          botEnc,
+          user.botUsername,
+          botSecretEnc,
           new Date().toISOString(),
         )
         .run();
     },
 
-    async markUpdateProcessed(botRole: BotRole, updateId: number) {
+    async markUpdateProcessed(botKey: string, updateId: number) {
       const result = await db
         .prepare(
           "INSERT OR IGNORE INTO processed_updates (bot_role, update_id, processed_at) VALUES (?, ?, ?)",
         )
-        .bind(botRole, updateId, new Date().toISOString())
+        .bind(botKey, updateId, new Date().toISOString())
         .run();
       return (result.meta.changes ?? 0) > 0;
     },

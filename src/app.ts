@@ -46,6 +46,15 @@ export type AppDeps = {
   publicUrl: string;
   envGoogleClientId?: string;
   envGoogleClientSecret?: string;
+  envTelegramBotToken?: string;
+  envSetupSecret?: string;
+};
+
+export type BotContext = {
+  role: BotRole;
+  token: string;
+  ownerUserId: number | null;
+  botKey: string;
 };
 
 export type ReplyLog = {
@@ -65,6 +74,9 @@ function newUser(telegramUserId: number, chatId: number): UserRecord {
     cumulativeCount: 0,
     remainingBaselineBytes: null,
     awaiting: "none",
+    botToken: null,
+    botUsername: null,
+    botWebhookSecret: null,
   };
 }
 
@@ -76,22 +88,37 @@ async function googleCreds(deps: AppDeps) {
   };
 }
 
-async function tokenFor(deps: AppDeps, role: BotRole): Promise<string | null> {
-  const settings = await deps.store.getSettings();
-  if (role === "manager") return settings.managerToken;
-  return settings.workingToken ?? settings.managerToken;
-}
-
 async function reply(
   deps: AppDeps,
-  role: BotRole,
+  token: string,
   chatId: number,
   text: string,
   markup?: unknown,
 ): Promise<void> {
-  const token = await tokenFor(deps, role);
-  if (!token) return;
   await deps.telegram.sendMessage(token, chatId, text, markup);
+}
+
+export async function ensureSetupSecret(deps: AppDeps): Promise<string> {
+  const settings = await deps.store.getSettings();
+  if (deps.envSetupSecret) {
+    if (settings.setupSecret !== deps.envSetupSecret) {
+      await deps.store.saveSettings({ setupSecret: deps.envSetupSecret });
+    }
+    return deps.envSetupSecret;
+  }
+  if (settings.setupSecret) return settings.setupSecret;
+  const created = generateSecret();
+  await deps.store.saveSettings({ setupSecret: created });
+  return created;
+}
+
+export async function setupWriteAllowed(
+  deps: AppDeps,
+  provided: string | null,
+): Promise<boolean> {
+  const expected = await ensureSetupSecret(deps);
+  if (!provided) return false;
+  return timingSafeEqual(provided, expected);
 }
 
 async function ensureWebhookSecrets(deps: AppDeps) {
@@ -118,21 +145,57 @@ export async function registerBot(
   if (!secret) throw new Error("webhook secret missing");
   const publicUrl = settings.publicUrl ?? deps.publicUrl;
   await deps.telegram.setWebhook(token, `${publicUrl}${webhookPath(role)}`, secret);
-  if (role === "manager") {
-    await deps.telegram.enableManagedBots(token);
-    await deps.store.saveSettings({
-      managerToken: token,
-      managerUsername: me.username,
-      workingToken: settings.workingToken ?? token,
-      workingUsername: settings.workingUsername ?? me.username,
-    });
-  } else {
-    await deps.store.saveSettings({
-      workingToken: token,
-      workingUsername: me.username,
-    });
+  if (role !== "manager") {
+    throw new Error("registerBot is only for the manager bot");
   }
+  await deps.telegram.enableManagedBots(token);
+  await deps.store.saveSettings({
+    managerToken: token,
+    managerUsername: me.username,
+  });
   return { username: me.username };
+}
+
+export async function registerUserBot(
+  deps: AppDeps,
+  telegramUserId: number,
+  token: string,
+): Promise<{ username: string | null }> {
+  const me = await deps.telegram.getMe(token);
+  const user =
+    (await deps.store.getUser(telegramUserId)) ?? newUser(telegramUserId, telegramUserId);
+  const secret = user.botWebhookSecret ?? generateSecret();
+  const settings = await deps.store.getSettings();
+  const publicUrl = settings.publicUrl ?? deps.publicUrl;
+  await deps.telegram.setWebhook(
+    token,
+    `${publicUrl}${webhookPath("working", telegramUserId)}`,
+    secret,
+  );
+  user.botToken = token;
+  user.botUsername = me.username;
+  user.botWebhookSecret = secret;
+  await deps.store.upsertUser(user);
+  return { username: me.username };
+}
+
+export async function bootstrapFromEnv(deps: AppDeps): Promise<void> {
+  await ensureSetupSecret(deps);
+  const settings = await deps.store.getSettings();
+  const patch: {
+    googleClientId?: string;
+    googleClientSecret?: string;
+  } = {};
+  if (!settings.googleClientId && deps.envGoogleClientId) {
+    patch.googleClientId = deps.envGoogleClientId;
+  }
+  if (!settings.googleClientSecret && deps.envGoogleClientSecret) {
+    patch.googleClientSecret = deps.envGoogleClientSecret;
+  }
+  if (Object.keys(patch).length > 0) await deps.store.saveSettings(patch);
+  if (!settings.managerToken && deps.envTelegramBotToken) {
+    await registerBot(deps, "manager", deps.envTelegramBotToken);
+  }
 }
 
 async function gmailConnectUrl(
@@ -152,47 +215,54 @@ async function gmailConnectUrl(
 
 async function sendSetup(
   deps: AppDeps,
-  role: BotRole,
+  bot: BotContext,
   user: UserRecord,
   intro: string,
 ): Promise<void> {
   const settings = await deps.store.getSettings();
-  const workingBotReady = Boolean(settings.workingToken ?? settings.managerToken);
+  const workingBotReady = Boolean(user.botToken ?? settings.managerToken);
   const step = currentSetupStep(user, workingBotReady);
   const connectUrl = await gmailConnectUrl(deps, user.telegramUserId);
   const keyboard = setupKeyboard({
     step,
-    botRole: role,
+    botRole: bot.role,
     managerUsername: settings.managerUsername,
     gmailConnectUrl:
       connectUrl ??
       (step === "need_gmail" ? null : `${deps.publicUrl}/oauth/gmail/start`),
   });
   if (keyboard.reply) {
-    await reply(deps, role, user.chatId, intro, keyboard.reply);
+    await reply(deps, bot.token, user.chatId, intro, keyboard.reply);
   }
   if (keyboard.inline) {
     await reply(
       deps,
-      role,
+      bot.token,
       user.chatId,
       step === "ready" ? setupFinishedMessage() : `请继续：${stepLabel(step)}`,
       keyboard.inline,
     );
   } else if (!keyboard.reply) {
-    await reply(deps, role, user.chatId, intro);
+    await reply(deps, bot.token, user.chatId, intro);
   }
+}
+
+async function tokenForUser(deps: AppDeps, user: UserRecord): Promise<string | null> {
+  if (user.botToken) return user.botToken;
+  const settings = await deps.store.getSettings();
+  return settings.managerToken;
 }
 
 async function deliverFile(
   deps: AppDeps,
-  role: BotRole,
   user: UserRecord,
   file: IncomingFile,
 ): Promise<void> {
-  const token = await tokenFor(deps, role);
+  const token = await tokenForUser(deps, user);
   if (!token || !user.gmailRefreshToken || !user.gmailAddress || !user.kindleAddress) {
-    await reply(deps, role, user.chatId, needSetupMessage("连接 Gmail 和 Kindle 邮箱"));
+    if (token) {
+      await reply(deps, token, user.chatId, needSetupMessage("连接 Gmail 和 Kindle 邮箱"));
+    }
     return;
   }
 
@@ -210,7 +280,7 @@ async function deliverFile(
       filename: file.filename,
       sizeBytes: knownSize,
       mimeType: file.mimeType,
-      botRole: role,
+      botRole: user.botToken ? "working" : "manager",
       status: "queued_space",
       attempts: 0,
       lastError: null,
@@ -218,7 +288,7 @@ async function deliverFile(
     });
     await reply(
       deps,
-      role,
+      token,
       user.chatId,
       queuedForSpaceMessage({
         filename: file.filename,
@@ -245,18 +315,18 @@ async function deliverFile(
       filename: file.filename,
       sizeBytes: file.sizeBytes ?? 0,
       mimeType: file.mimeType,
-      botRole: role,
+      botRole: user.botToken ? "working" : "manager",
       status: "retry",
       attempts: 1,
       lastError: detail,
       createdAt: deps.now().toISOString(),
     });
-    await reply(deps, role, user.chatId, retryingMessage(file.filename));
+    await reply(deps, token, user.chatId, retryingMessage(file.filename));
     return;
   }
 
   if (size > MAX_FILE_BYTES) {
-    await reply(deps, role, user.chatId, tooLargeMessage(file.filename, size));
+    await reply(deps, token, user.chatId, tooLargeMessage(file.filename, size));
     return;
   }
 
@@ -269,7 +339,7 @@ async function deliverFile(
       filename: file.filename,
       sizeBytes: size,
       mimeType: file.mimeType,
-      botRole: role,
+      botRole: user.botToken ? "working" : "manager",
       status: "queued_space",
       attempts: 0,
       lastError: null,
@@ -277,7 +347,7 @@ async function deliverFile(
     });
     await reply(
       deps,
-      role,
+      token,
       user.chatId,
       queuedForSpaceMessage({
         filename: file.filename,
@@ -292,7 +362,7 @@ async function deliverFile(
   if (!creds.clientId || !creds.clientSecret) {
     await reply(
       deps,
-      role,
+      token,
       user.chatId,
       failedSendMessage("gmail_auth", "服务还没有配置 Google OAuth。请打开设置页完成。"),
     );
@@ -326,18 +396,18 @@ async function deliverFile(
         filename: file.filename,
         sizeBytes: size,
         mimeType: file.mimeType,
-        botRole: role,
+        botRole: user.botToken ? "working" : "manager",
         status: "retry",
         attempts: 1,
         lastError: result.detail,
         createdAt: deps.now().toISOString(),
       });
-      await reply(deps, role, user.chatId, retryingMessage(file.filename));
+      await reply(deps, token, user.chatId, retryingMessage(file.filename));
       return;
     }
     await reply(
       deps,
-      role,
+      token,
       user.chatId,
       failedSendMessage(result.code, result.detail),
     );
@@ -357,7 +427,7 @@ async function deliverFile(
   });
   await reply(
     deps,
-    role,
+    token,
     user.chatId,
     sentMessage({
       filename: file.filename,
@@ -382,7 +452,7 @@ async function drainQueue(deps: AppDeps, user: UserRecord): Promise<void> {
       if (remaining !== null && remaining < item.sizeBytes) continue;
     }
     await deps.store.removeQueue(item.id);
-    await deliverFile(deps, item.botRole, latest, {
+    await deliverFile(deps, latest, {
       fileId: item.telegramFileId,
       filename: item.filename,
       sizeBytes: item.sizeBytes,
@@ -398,7 +468,7 @@ export async function retryQueued(deps: AppDeps): Promise<void> {
     const user = await deps.store.getUser(item.telegramUserId);
     if (!user) continue;
     await deps.store.removeQueue(item.id);
-    await deliverFile(deps, item.botRole, user, {
+    await deliverFile(deps, user, {
       fileId: item.telegramFileId,
       filename: item.filename,
       sizeBytes: item.sizeBytes,
@@ -409,8 +479,9 @@ export async function retryQueued(deps: AppDeps): Promise<void> {
 
 async function handleManagedBot(
   deps: AppDeps,
+  bot: BotContext,
   botUserId: number,
-  chatId: number | null,
+  creatorId: number,
 ): Promise<void> {
   const settings = await deps.store.getSettings();
   if (!settings.managerToken) return;
@@ -418,40 +489,44 @@ async function handleManagedBot(
     settings.managerToken,
     botUserId,
   );
-  const { username } = await registerBot(deps, "working", token);
-  if (chatId !== null) {
-    const open = username ? `https://t.me/${username}` : "新机器人";
-    await reply(
-      deps,
-      "manager",
-      chatId,
-      `${botReadyMessage(username)}\n请打开 ${open} ，继续连接 Gmail。`,
-    );
-  }
+  const { username } = await registerUserBot(deps, creatorId, token);
+  const open = username ? `https://t.me/${username}` : "新机器人";
+  await reply(
+    deps,
+    bot.token,
+    creatorId,
+    `${botReadyMessage(username)}\n请打开 ${open} ，继续连接 Gmail。`,
+  );
 }
 
 export async function handleTelegramUpdate(
   deps: AppDeps,
-  role: BotRole,
+  bot: BotContext,
   update: TelegramUpdate,
 ): Promise<void> {
-  const fresh = await deps.store.markUpdateProcessed(role, update.update_id);
+  const fresh = await deps.store.markUpdateProcessed(bot.botKey, update.update_id);
   if (!fresh) return;
 
   if (update.managed_bot?.bot.id) {
-    const chatId = update.managed_bot.user.id;
-    await handleManagedBot(deps, update.managed_bot.bot.id, chatId);
+    await handleManagedBot(
+      deps,
+      bot,
+      update.managed_bot.bot.id,
+      update.managed_bot.user.id,
+    );
     return;
   }
 
   const message = update.message;
   if (!message || message.chat.type !== "private" || !message.from) return;
+  if (bot.ownerUserId !== null && message.from.id !== bot.ownerUserId) return;
 
   if (message.managed_bot_created?.bot.id) {
     await handleManagedBot(
       deps,
+      bot,
       message.managed_bot_created.bot.id,
-      message.chat.id,
+      message.from.id,
     );
     return;
   }
@@ -463,16 +538,16 @@ export async function handleTelegramUpdate(
   await deps.store.upsertUser(user);
 
   const settings = await deps.store.getSettings();
-  const workingBotReady = Boolean(settings.workingToken ?? settings.managerToken);
+  const workingBotReady = Boolean(user.botToken ?? settings.managerToken);
   const step = currentSetupStep(user, workingBotReady);
   const text = message.text?.trim() ?? "";
 
   if (text === "/start" || text === "开始") {
     user.awaiting = "none";
     await deps.store.upsertUser(user);
-    await sendSetup(deps, role, user, firstStartMessage());
+    await sendSetup(deps, bot, user, firstStartMessage());
     if (step === "ready") {
-      await reply(deps, role, user.chatId, setupFinishedMessage());
+      await reply(deps, bot.token, user.chatId, setupFinishedMessage());
     }
     return;
   }
@@ -480,7 +555,7 @@ export async function handleTelegramUpdate(
   if (text === "粘贴已有 BotFather token") {
     user.awaiting = "bot_token";
     await deps.store.upsertUser(user);
-    await reply(deps, role, user.chatId, pasteTokenPrompt(), {
+    await reply(deps, bot.token, user.chatId, pasteTokenPrompt(), {
       inline_keyboard: [[{ text: "打开 BotFather", url: "https://t.me/BotFather" }]],
     });
     return;
@@ -488,14 +563,15 @@ export async function handleTelegramUpdate(
 
   if (user.awaiting === "bot_token" && text) {
     try {
-      await registerBot(deps, "working", text);
+      await registerUserBot(deps, user.telegramUserId, text);
+      user = (await deps.store.getUser(user.telegramUserId)) ?? user;
       user.awaiting = "none";
       await deps.store.upsertUser(user);
-      await sendSetup(deps, role, user, botReadyMessage(null));
+      await sendSetup(deps, bot, user, botReadyMessage(user.botUsername));
     } catch {
       await reply(
         deps,
-        role,
+        bot.token,
         user.chatId,
         "这个 token 无法使用。请检查后重新粘贴，或点按钮打开 BotFather。",
       );
@@ -507,7 +583,7 @@ export async function handleTelegramUpdate(
     user.cumulativeBytes = 0;
     user.cumulativeCount = 0;
     await deps.store.upsertUser(user);
-    await reply(deps, role, user.chatId, cleanedMessage());
+    await reply(deps, bot.token, user.chatId, cleanedMessage());
     await drainQueue(deps, user);
     return;
   }
@@ -516,7 +592,7 @@ export async function handleTelegramUpdate(
   if (remaining !== null) {
     user.remainingBaselineBytes = remaining;
     await deps.store.upsertUser(user);
-    await reply(deps, role, user.chatId, remainingSpaceSavedMessage(remaining));
+    await reply(deps, bot.token, user.chatId, remainingSpaceSavedMessage(remaining));
     return;
   }
 
@@ -524,25 +600,25 @@ export async function handleTelegramUpdate(
   if (!file) {
     if (step === "need_kindle" && text) {
       if (!isKindleAddress(text)) {
-        await reply(deps, role, user.chatId, invalidKindleMessage());
+        await reply(deps, bot.token, user.chatId, invalidKindleMessage());
         return;
       }
       user.kindleAddress = text.trim().toLowerCase();
       user.awaiting = "none";
       await deps.store.upsertUser(user);
-      await reply(deps, role, user.chatId, setupFinishedMessage());
+      await reply(deps, bot.token, user.chatId, setupFinishedMessage());
       return;
     }
     if (step !== "ready") {
-      await sendSetup(deps, role, user, needSetupMessage(stepLabel(step)));
+      await sendSetup(deps, bot, user, needSetupMessage(stepLabel(step)));
       return;
     }
-    await reply(deps, role, user.chatId, noAttachmentMessage());
+    await reply(deps, bot.token, user.chatId, noAttachmentMessage());
     return;
   }
 
   if (step !== "ready") {
-    await sendSetup(deps, role, user, needSetupMessage(stepLabel(step)));
+    await sendSetup(deps, bot, user, needSetupMessage(stepLabel(step)));
     return;
   }
 
@@ -550,7 +626,7 @@ export async function handleTelegramUpdate(
   if (!checked.ok && checked.reason === "unsupported") {
     await reply(
       deps,
-      role,
+      bot.token,
       user.chatId,
       unsupportedFormatMessage(file.filename),
     );
@@ -559,14 +635,14 @@ export async function handleTelegramUpdate(
   if (!checked.ok && checked.reason === "too_large") {
     await reply(
       deps,
-      role,
+      bot.token,
       user.chatId,
       tooLargeMessage(file.filename, file.sizeBytes ?? 0),
     );
     return;
   }
 
-  await deliverFile(deps, role, user, file);
+  await deliverFile(deps, user, file);
 }
 
 export async function handleGmailCallback(
@@ -594,17 +670,15 @@ export async function handleGmailCallback(
   user.gmailAddress = exchanged.email;
   user.gmailRefreshToken = exchanged.refreshToken;
   await deps.store.upsertUser(user);
-  const settings = await deps.store.getSettings();
-  const role: BotRole =
-    settings.workingToken && settings.workingToken !== settings.managerToken
-      ? "working"
-      : "manager";
-  await reply(deps, role, user.chatId, gmailConnectedMessage(exchanged.email), {
-    inline_keyboard: [
-      [{ text: "打开 Amazon 个人文档设置", url: "https://www.amazon.com/mycd" }],
-    ],
-  });
-  await reply(deps, role, user.chatId, kindlePrompt(exchanged.email));
+  const token = await tokenForUser(deps, user);
+  if (token) {
+    await reply(deps, token, user.chatId, gmailConnectedMessage(exchanged.email), {
+      inline_keyboard: [
+        [{ text: "打开 Amazon 个人文档设置", url: "https://www.amazon.com/mycd" }],
+      ],
+    });
+    await reply(deps, token, user.chatId, kindlePrompt(exchanged.email));
+  }
   return new Response(
     "Gmail connected. Return to Telegram and enter your Kindle address.",
     { headers: { "content-type": "text/plain; charset=utf-8" } },

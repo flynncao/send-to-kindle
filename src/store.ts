@@ -1,5 +1,4 @@
 import type {
-  BotRole,
   InstanceSettings,
   QueueItem,
   SentRecord,
@@ -11,7 +10,7 @@ export type Store = {
   saveSettings(patch: Partial<InstanceSettings>): Promise<InstanceSettings>;
   getUser(telegramUserId: number): Promise<UserRecord | null>;
   upsertUser(user: UserRecord): Promise<void>;
-  markUpdateProcessed(botRole: BotRole, updateId: number): Promise<boolean>;
+  markUpdateProcessed(botKey: string, updateId: number): Promise<boolean>;
   addSentRecord(record: SentRecord): Promise<void>;
   listDelivered(telegramUserId: number): Promise<SentRecord[]>;
   enqueue(item: QueueItem): Promise<void>;

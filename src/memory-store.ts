@@ -1,7 +1,6 @@
 import { generateEncryptionKey } from "./crypto.ts";
 import type { Store } from "./store.ts";
 import type {
-  BotRole,
   InstanceSettings,
   QueueItem,
   SentRecord,
@@ -20,6 +19,7 @@ export class MemoryStore implements Store {
     googleClientSecret: null,
     encryptionKey: generateEncryptionKey(),
     publicUrl: "https://example.test",
+    setupSecret: "setup-secret",
   };
   users = new Map<number, UserRecord>();
   updates = new Set<string>();
@@ -45,8 +45,8 @@ export class MemoryStore implements Store {
     this.users.set(user.telegramUserId, { ...user });
   }
 
-  async markUpdateProcessed(botRole: BotRole, updateId: number): Promise<boolean> {
-    const key = `${botRole}:${updateId}`;
+  async markUpdateProcessed(botKey: string, updateId: number): Promise<boolean> {
+    const key = `${botKey}:${updateId}`;
     if (this.updates.has(key)) return false;
     this.updates.add(key);
     return true;

@@ -92,6 +92,8 @@ export function createTelegramClient(fetchImpl: typeof fetch = fetch): TelegramC
   };
 }
 
-export function webhookPath(role: BotRole): string {
-  return role === "manager" ? "/telegram/manager" : "/telegram/working";
+export function webhookPath(role: BotRole, telegramUserId?: number): string {
+  if (role === "manager") return "/telegram/manager";
+  if (!telegramUserId) throw new Error("user bot webhook needs a telegram user id");
+  return `/telegram/user/${telegramUserId}`;
 }

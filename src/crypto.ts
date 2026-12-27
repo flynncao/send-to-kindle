@@ -61,7 +61,9 @@ export async function decryptSecret(keyB64: string, packed: string): Promise<str
 }
 
 export async function timingSafeEqual(a: string, b: string): Promise<boolean> {
-  const left = await crypto.subtle.digest("SHA-256", encoder.encode(a));
-  const right = await crypto.subtle.digest("SHA-256", encoder.encode(b));
-  return crypto.subtle.timingSafeEqual(left, right);
+  const left = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(a)));
+  const right = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(b)));
+  let diff = 0;
+  for (let i = 0; i < left.length; i++) diff |= left[i] ^ right[i];
+  return diff === 0;
 }

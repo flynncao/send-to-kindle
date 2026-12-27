@@ -13,14 +13,23 @@ Send ebook files from a Telegram private chat to a Kindle address. The bot downl
 
 ## Deploy
 
-1. Fork this repository, or use the Deploy to Cloudflare button. The button forks the repository and deploys the Worker.
-2. Wait for the Worker URL, then open it.
-3. On the setup page, create a Telegram bot in BotFather and paste that token once. The Worker stores the token and turns on Managed Bots.
-4. On the same page, create a Google OAuth web client, add the redirect URI shown on the page, and save the client ID and secret.
+1. Use the Deploy to Cloudflare button. It forks this repository and deploys the Worker.
+2. If the deploy form asks for `TELEGRAM_BOT_TOKEN`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `SETUP_SECRET`, fill them in when you already have them.
+3. Open the Worker URL.
 
-D1 is provisioned with the Worker. The setup page keeps the bot token and Google client secret in that database. You do not need to paste those values into Wrangler for the normal path.
+D1 is provisioned with the Worker. Local run is a fallback: `npm install`, then `npm run dev`.
 
-Local run is a fallback: `npm install`, copy `.dev.vars.example` to `.dev.vars` if you want, then `npm run dev`.
+## What still cannot be one-click
+
+Two platform limits remain.
+
+Telegram cannot create the first manager bot without BotFather. Each deployment needs that one manager bot token. After it is saved, Telegram users create their own bots with the Managed Bots button and do not copy a token. Pasting an existing BotFather token is only a fallback.
+
+Google OAuth needs a web client whose redirect URI matches this Worker URL, and the client secret cannot live in a public repository. The Worker URL exists only after deploy, so this step cannot be finished in advance for every fork.
+
+If those values were not entered during deploy, the setup page shows only the missing step, with the BotFather or Google Cloud link and the exact redirect URI.
+
+Setup writes require the setup key. A stranger who only knows the Worker URL cannot replace the bot token or the Google client secret.
 
 ## Telegram setup
 
@@ -29,6 +38,8 @@ Open the bot and send `/start`. Finish setup with the buttons:
 1. Create a bot with the Managed Bots button, or paste an existing BotFather token. The BotFather button opens BotFather.
 2. Tap **连接 Gmail** and approve Gmail send access.
 3. Send the Kindle address. Add the connected Gmail address to Amazon's Approved Personal Document E-mail List in Manage Your Content and Devices, under Preferences, then Personal Document Settings.
+
+Each Telegram user keeps a separate bot, Gmail authorization, Kindle address, and send history.
 
 After setup, send a file. The bot replies with the file size and the cumulative size and count since the last cleanup.
 
@@ -66,7 +77,7 @@ npm run check
 npx wrangler deploy --dry-run
 ```
 
-These checks cover reminder copy, file acceptance, Gmail attachment construction, cumulative counts, cleanup, missing attachments, failed sends, and setup buttons. They do not send mail through a live Gmail account or a Kindle device.
+These checks cover reminder copy, file acceptance, Gmail attachment construction, cumulative counts, cleanup, missing attachments, failed sends, setup buttons, setup write protection, and per-user bot storage. They do not send mail through a live Gmail account or a Kindle device.
 
 ## License
 

@@ -13,6 +13,9 @@ CREATE TABLE IF NOT EXISTS users (
   cumulative_count INTEGER NOT NULL DEFAULT 0,
   remaining_baseline_bytes INTEGER,
   awaiting TEXT NOT NULL DEFAULT 'none',
+  bot_token_enc TEXT,
+  bot_username TEXT,
+  bot_webhook_secret_enc TEXT,
   created_at TEXT NOT NULL
 );
 
