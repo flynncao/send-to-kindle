@@ -81,7 +81,6 @@ export type InstanceSettings = {
   googleClientSecret: string | null;
   encryptionKey: string;
   publicUrl: string | null;
-  setupSecret: string | null;
 };
 
 export type TelegramChat = {

@@ -28,7 +28,6 @@ async function depsFor(
     envGoogleClientId: env.GOOGLE_CLIENT_ID,
     envGoogleClientSecret: env.GOOGLE_CLIENT_SECRET,
     envTelegramBotToken: env.TELEGRAM_BOT_TOKEN,
-    envSetupSecret: env.SETUP_SECRET,
   };
 }
 
@@ -58,7 +57,6 @@ export default {
       envGoogleClientId: env.GOOGLE_CLIENT_ID,
       envGoogleClientSecret: env.GOOGLE_CLIENT_SECRET,
       envTelegramBotToken: env.TELEGRAM_BOT_TOKEN,
-      envSetupSecret: env.SETUP_SECRET,
     };
     ctx.waitUntil(retryQueued(deps));
   },

@@ -35,6 +35,7 @@ export function setupKeyboard(opts: {
   botRole?: BotRole;
   managerUsername: string | null;
   gmailConnectUrl: string | null;
+  showTokenFallback?: boolean;
 }): { reply?: ReplyMarkup; inline?: ReplyMarkup } {
   const inlineRows: Array<Array<Record<string, unknown>>> = [];
   const replyRows: Array<Array<Record<string, unknown>>> = [];
@@ -49,12 +50,19 @@ export function setupKeyboard(opts: {
       },
     },
   ]);
-  replyRows.push([{ text: "粘贴已有 BotFather token" }]);
-  inlineRows.push([{ text: "打开 BotFather", url: "https://t.me/BotFather" }]);
+  replyRows.push([{ text: "一键创建失败" }]);
+  if (opts.showTokenFallback) {
+    replyRows.push([{ text: "粘贴 Telegram bot token" }]);
+  }
+  inlineRows.push([
+    { text: "打开 BotFather", url: "https://t.me/BotFather?start=newbot" },
+  ]);
   inlineRows.push([
     {
       text: "一键创建机器人",
-      url: `https://t.me/newbot/${opts.managerUsername ?? "BotFather"}/send_to_kindle_bot?name=Send+to+Kindle`,
+      url: opts.managerUsername
+        ? `https://t.me/newbot/${opts.managerUsername}/send_to_kindle_bot?name=Send+to+Kindle`
+        : "https://t.me/BotFather?start=newbot",
     },
   ]);
 
@@ -89,7 +97,8 @@ export function keyboardHasBotCreation(markup: {
   const inlineButtons = markup.inline?.inline_keyboard?.flat() ?? [];
   const hasRequest = replyButtons.some((button) => "request_managed_bot" in button);
   const hasBotFather = inlineButtons.some(
-    (button) => button.url === "https://t.me/BotFather",
+    (button) =>
+      typeof button.url === "string" && button.url.startsWith("https://t.me/BotFather"),
   );
   const hasNewbot = inlineButtons.some(
     (button) =>

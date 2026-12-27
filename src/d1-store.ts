@@ -150,7 +150,6 @@ export function createD1Store(db: D1Database): Store {
       googleClientSecret: await readSecret("google_client_secret"),
       encryptionKey: await encryptionKey(),
       publicUrl: await getSetting("public_url"),
-      setupSecret: await readSecret("setup_secret"),
     };
   }
 
@@ -173,7 +172,6 @@ export function createD1Store(db: D1Database): Store {
         await writeSecret("google_client_secret", patch.googleClientSecret);
       }
       if (patch.publicUrl !== undefined) await setSetting("public_url", patch.publicUrl);
-      if (patch.setupSecret !== undefined) await writeSecret("setup_secret", patch.setupSecret);
       return readSettings();
     },
 

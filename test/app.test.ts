@@ -161,5 +161,6 @@ describe("Send to Kindle bot", () => {
     const markups = allMarkups(harness.telegramSent);
     expect(markupHasBotCreation(markups)).toBe(true);
     expect(markupHasGmailConnect(markups)).toBe(true);
+    expect(JSON.stringify(markups)).not.toContain("粘贴 Telegram bot token");
   });
 });

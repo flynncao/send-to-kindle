@@ -3,7 +3,6 @@ import {
   handleGmailCallback,
   handleTelegramUpdate,
   registerBot,
-  setupWriteAllowed,
   verifyWebhookSecret,
   type AppDeps,
   type BotContext,
@@ -16,20 +15,10 @@ export type HttpEnv = {
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
   TELEGRAM_BOT_TOKEN?: string;
-  SETUP_SECRET?: string;
 };
 
 async function readForm(request: Request): Promise<URLSearchParams> {
   return new URLSearchParams(await request.text());
-}
-
-function setupKeyFrom(request: Request, form?: URLSearchParams): string | null {
-  const header = request.headers.get("X-Setup-Key");
-  if (header) return header;
-  const url = new URL(request.url);
-  const query = url.searchParams.get("key");
-  if (query) return query;
-  return form?.get("setup_key")?.trim() || null;
 }
 
 export async function handleFetch(
@@ -43,11 +32,6 @@ export async function handleFetch(
 
   if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/setup")) {
     const settings = await deps.store.getSettings();
-    const setupComplete = Boolean(
-      settings.managerToken &&
-        (settings.googleClientId ?? env.GOOGLE_CLIENT_ID) &&
-        (settings.googleClientSecret ?? env.GOOGLE_CLIENT_SECRET),
-    );
     const html = setupPage({
       publicUrl: deps.publicUrl,
       managerReady: Boolean(settings.managerToken),
@@ -56,9 +40,7 @@ export async function handleFetch(
           (settings.googleClientSecret ?? env.GOOGLE_CLIENT_SECRET),
       ),
       managerUsername: settings.managerUsername,
-      setupKeyVisible:
-        !env.SETUP_SECRET && !setupComplete ? settings.setupSecret : null,
-      setupLocked: setupComplete,
+      showTokenFallback: url.searchParams.get("fallback") === "token",
     });
     return new Response(html, {
       headers: { "content-type": "text/html; charset=utf-8" },
@@ -67,9 +49,6 @@ export async function handleFetch(
 
   if (request.method === "POST" && url.pathname === "/setup/bot") {
     const form = await readForm(request);
-    if (!(await setupWriteAllowed(deps, setupKeyFrom(request, form)))) {
-      return new Response("unauthorized", { status: 401 });
-    }
     const token = form.get("token")?.trim() ?? "";
     if (!token) return new Response("Missing token", { status: 400 });
     try {
@@ -83,9 +62,6 @@ export async function handleFetch(
 
   if (request.method === "POST" && url.pathname === "/setup/google") {
     const form = await readForm(request);
-    if (!(await setupWriteAllowed(deps, setupKeyFrom(request, form)))) {
-      return new Response("unauthorized", { status: 401 });
-    }
     const clientId = form.get("client_id")?.trim() ?? "";
     const clientSecret = form.get("client_secret")?.trim() ?? "";
     if (!clientId || !clientSecret) {

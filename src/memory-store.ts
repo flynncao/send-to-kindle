@@ -19,7 +19,6 @@ export class MemoryStore implements Store {
     googleClientSecret: null,
     encryptionKey: generateEncryptionKey(),
     publicUrl: "https://example.test",
-    setupSecret: "setup-secret",
   };
   users = new Map<number, UserRecord>();
   updates = new Set<string>();

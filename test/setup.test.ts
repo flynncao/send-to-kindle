@@ -1,19 +1,37 @@
 import { describe, expect, it } from "vitest";
 import { handleTelegramUpdate } from "../src/app.ts";
 import { handleFetch } from "../src/http.ts";
-import { createHarness } from "./helpers.ts";
+import { BOTFATHER_ONE_CLICK_URL } from "../src/pages.ts";
+import {
+  allMarkups,
+  createHarness,
+  joinedText,
+  startUpdate,
+  textUpdate,
+} from "./helpers.ts";
+
+async function getSetup(
+  harness: ReturnType<typeof createHarness>,
+  path = "/setup",
+) {
+  return handleFetch(
+    new Request(`https://example.test${path}`),
+    harness.deps,
+    {},
+    () => {},
+  );
+}
 
 async function postForm(
   harness: ReturnType<typeof createHarness>,
   path: string,
   fields: Record<string, string>,
 ) {
-  const body = new URLSearchParams(fields);
   return handleFetch(
     new Request(`https://example.test${path}`, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
-      body,
+      body: new URLSearchParams(fields),
     }),
     harness.deps,
     {},
@@ -21,57 +39,76 @@ async function postForm(
   );
 }
 
-describe("setup write protection", () => {
-  it("rejects unauthenticated bot and Google setup writes", async () => {
+describe("setup page", () => {
+  it("does not show or require a setup key", async () => {
     const harness = createHarness();
-    harness.store.settings.managerToken = "original-manager";
-    harness.store.settings.googleClientSecret = "original-google";
+    harness.store.settings.managerToken = null;
+    harness.store.settings.managerUsername = null;
+    const page = await getSetup(harness);
+    const html = await page.text();
+    expect(html).not.toContain("设置密钥");
+    expect(html).not.toContain("setup_key");
+    expect(html).not.toContain("SETUP_SECRET");
 
-    const botResponse = await postForm(harness, "/setup/bot", {
-      token: "attacker-bot-token",
-    });
-    const googleResponse = await postForm(harness, "/setup/google", {
-      client_id: "attacker-id",
-      client_secret: "attacker-secret",
-    });
-
-    expect(botResponse.status).toBe(401);
-    expect(googleResponse.status).toBe(401);
-    expect(harness.store.settings.managerToken).toBe("original-manager");
-    expect(harness.store.settings.googleClientSecret).toBe("original-google");
-  });
-
-  it("rejects a wrong setup key and keeps the stored secrets", async () => {
-    const harness = createHarness();
-    harness.store.settings.managerToken = "original-manager";
-    harness.store.settings.googleClientSecret = "original-google";
-
-    const botResponse = await postForm(harness, "/setup/bot", {
-      setup_key: "wrong-key",
-      token: "attacker-bot-token",
-    });
-    const googleResponse = await postForm(harness, "/setup/google", {
-      setup_key: "wrong-key",
-      client_id: "attacker-id",
-      client_secret: "attacker-secret",
-    });
-
-    expect(botResponse.status).toBe(401);
-    expect(googleResponse.status).toBe(401);
-    expect(harness.store.settings.managerToken).toBe("original-manager");
-    expect(harness.store.settings.googleClientSecret).toBe("original-google");
-  });
-
-  it("accepts a matching setup key for Google setup writes", async () => {
-    const harness = createHarness();
-    const response = await postForm(harness, "/setup/google", {
-      setup_key: "setup-secret",
+    const google = await postForm(harness, "/setup/google", {
       client_id: "new-id",
       client_secret: "new-secret",
     });
-    expect(response.status).toBe(303);
+    expect(google.status).toBe(303);
     expect(harness.store.settings.googleClientId).toBe("new-id");
     expect(harness.store.settings.googleClientSecret).toBe("new-secret");
+  });
+
+  it("offers one-click BotFather creation and hides token paste until failure", async () => {
+    const harness = createHarness();
+    harness.store.settings.managerToken = null;
+    harness.store.settings.managerUsername = null;
+    const first = await (await getSetup(harness)).text();
+    expect(first).toContain("一键创建机器人");
+    expect(first).toContain(BOTFATHER_ONE_CLICK_URL);
+    expect(first).not.toContain('name="token"');
+
+    const fallback = await (await getSetup(harness, "/setup?fallback=token")).text();
+    expect(fallback).toContain('name="token"');
+    expect(fallback).toContain("保存并连接机器人");
+  });
+
+  it("accepts a pasted token after one-click failure and continues setup", async () => {
+    const harness = createHarness();
+    harness.store.settings.managerToken = null;
+    harness.store.settings.managerUsername = null;
+    const response = await postForm(harness, "/setup/bot", {
+      token: "pasted-bot-token",
+    });
+    expect(response.status).toBe(303);
+    expect(harness.store.settings.managerToken).toBe("pasted-bot-token");
+    expect(harness.store.settings.managerUsername).toBe("send_to_kindle_bot");
+  });
+});
+
+describe("Telegram bot creation", () => {
+  it("offers one-click creation on first start and hides token paste", async () => {
+    const harness = createHarness();
+    await harness.send(startUpdate(20));
+    const raw = JSON.stringify(allMarkups(harness.telegramSent));
+    expect(raw).toContain("request_managed_bot");
+    expect(raw).toContain("https://t.me/BotFather");
+    expect(raw).toContain("一键创建失败");
+    expect(raw).not.toContain("粘贴 Telegram bot token");
+    expect(joinedText(harness.telegramSent)).not.toContain("设置密钥");
+  });
+
+  it("shows token paste only after one-click failure and continues setup", async () => {
+    const harness = createHarness();
+    await harness.send(startUpdate(21));
+    await harness.send(textUpdate("一键创建失败", 22));
+    expect(joinedText(harness.telegramSent)).toContain("请把 BotFather 发给你的 Telegram bot token");
+
+    await harness.send(textUpdate("pasted-user-token", 23));
+    const user = await harness.store.getUser(42);
+    expect(user?.botToken).toBe("pasted-user-token");
+    expect(user?.awaiting).toBe("none");
+    expect(joinedText(harness.telegramSent)).toContain("连接 Gmail");
   });
 });
 

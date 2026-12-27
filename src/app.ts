@@ -47,7 +47,6 @@ export type AppDeps = {
   envGoogleClientId?: string;
   envGoogleClientSecret?: string;
   envTelegramBotToken?: string;
-  envSetupSecret?: string;
 };
 
 export type BotContext = {
@@ -96,29 +95,6 @@ async function reply(
   markup?: unknown,
 ): Promise<void> {
   await deps.telegram.sendMessage(token, chatId, text, markup);
-}
-
-export async function ensureSetupSecret(deps: AppDeps): Promise<string> {
-  const settings = await deps.store.getSettings();
-  if (deps.envSetupSecret) {
-    if (settings.setupSecret !== deps.envSetupSecret) {
-      await deps.store.saveSettings({ setupSecret: deps.envSetupSecret });
-    }
-    return deps.envSetupSecret;
-  }
-  if (settings.setupSecret) return settings.setupSecret;
-  const created = generateSecret();
-  await deps.store.saveSettings({ setupSecret: created });
-  return created;
-}
-
-export async function setupWriteAllowed(
-  deps: AppDeps,
-  provided: string | null,
-): Promise<boolean> {
-  const expected = await ensureSetupSecret(deps);
-  if (!provided) return false;
-  return timingSafeEqual(provided, expected);
 }
 
 async function ensureWebhookSecrets(deps: AppDeps) {
@@ -180,7 +156,6 @@ export async function registerUserBot(
 }
 
 export async function bootstrapFromEnv(deps: AppDeps): Promise<void> {
-  await ensureSetupSecret(deps);
   const settings = await deps.store.getSettings();
   const patch: {
     googleClientId?: string;
@@ -230,6 +205,7 @@ async function sendSetup(
     gmailConnectUrl:
       connectUrl ??
       (step === "need_gmail" ? null : `${deps.publicUrl}/oauth/gmail/start`),
+    showTokenFallback: user.awaiting === "bot_token",
   });
   if (keyboard.reply) {
     await reply(deps, bot.token, user.chatId, intro, keyboard.reply);
@@ -552,11 +528,11 @@ export async function handleTelegramUpdate(
     return;
   }
 
-  if (text === "粘贴已有 BotFather token") {
+  if (text === "一键创建失败" || text === "粘贴 Telegram bot token") {
     user.awaiting = "bot_token";
     await deps.store.upsertUser(user);
     await reply(deps, bot.token, user.chatId, pasteTokenPrompt(), {
-      inline_keyboard: [[{ text: "打开 BotFather", url: "https://t.me/BotFather" }]],
+      inline_keyboard: [[{ text: "打开 BotFather", url: "https://t.me/BotFather?start=newbot" }]],
     });
     return;
   }

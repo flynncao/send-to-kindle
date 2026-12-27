@@ -23,9 +23,6 @@
       },
       "GOOGLE_CLIENT_SECRET": {
         "description": "Optional. Google OAuth client secret. If omitted, the setup page asks for it after deploy."
-      },
-      "SETUP_SECRET": {
-        "description": "Optional. Random string that protects setup writes. If omitted, the first setup page visit creates one."
       }
     }
   },

@@ -142,7 +142,7 @@ export function botReadyMessage(username: string | null): string {
 }
 
 export function pasteTokenPrompt(): string {
-  return "请把 BotFather 发给你的 token 粘贴到这个对话里。token 只保存在你自己的服务中。";
+  return "一键创建没有完成。请把 BotFather 发给你的 Telegram bot token 粘贴到这个对话里。token 只保存在你自己的服务中。";
 }
 
 export function needSetupMessage(step: string): string {
